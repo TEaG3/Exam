@@ -1,0 +1,8 @@
+{
+  "name": "Electrical Machines \u0026 Transformers",
+  "description": "Interactive Arabic whiteboard video explanation with animated pen writing and Gemini voice narration covering Electrical Machines \u0026 Transformers from Page 1 through Lecture Four",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
