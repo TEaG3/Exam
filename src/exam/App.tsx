@@ -1,16 +1,19 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { BookOpen, ShieldCheck, Camera, CameraOff, LogOut, ExternalLink, AlertTriangle, Wifi, WifiOff, GraduationCap, LockKeyhole, ClipboardCheck } from "lucide-react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { BookOpen, ShieldCheck, GraduationCap, UserRound, LogOut, Wifi, WifiOff, ClipboardList, Users, Clock3, Award, ExternalLink, PlusCircle, RefreshCw, LockKeyhole, CheckCircle2, AlertCircle } from "lucide-react";
 
-type Session = { accessToken: string; role: "student" | "teacher"; displayName: string; examUrl?: string; examTitle?: string; expiresAt?: string };
-type Health = { ok: boolean; service?: string; version?: string };
+type Role = "student" | "teacher";
+type Exam = { id: string; title: string; description?: string; durationMinutes: number; totalMarks: number; status: "draft" | "published" | "closed"; examUrl?: string | null; startsAt?: string | null; endsAt?: string | null };
+type Student = { username: string; displayName: string; lastLoginAt?: string | null; active: boolean };
+type Session = { accessToken: string; userId: string; username: string; role: Role; displayName: string; expiresAt: string; activeExam?: Exam | null };
+type Dashboard = { students: Student[]; exams: Exam[] };
 
-const API_BASE = (import.meta.env.VITE_EXAM_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
-const PLATFORM_URL = (import.meta.env.VITE_EXAM_PLATFORM_URL as string | undefined) ?? "";
+const API_BASE = "https://eyczpvivvmumliptmqbl.supabase.co/functions/v1/exam-api";
+const PUBLIC_KEY = "sb_publishable_R07uO7aqglZXHqM4ZH9pMg_7mLwBETa";
 
 async function api<T>(path: string, token?: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${API_BASE}/api${path}`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", apikey: PUBLIC_KEY, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const data = await response.json().catch(() => ({}));
@@ -19,101 +22,158 @@ async function api<T>(path: string, token?: string, body?: unknown): Promise<T> 
 }
 
 export default function ExamApp() {
+  const [tab, setTab] = useState<Role>("student");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [session, setSession] = useState<Session | null>(null);
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [health, setHealth] = useState<"checking" | "online" | "offline">("checking");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [cameraOn, setCameraOn] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [title, setTitle] = useState("الاتصالات الرقمية");
+  const [description, setDescription] = useState("امتحان المرحلة الثالثة");
+  const [examUrl, setExamUrl] = useState("");
+  const [duration, setDuration] = useState("40");
+  const [marks, setMarks] = useState("10");
+  const [publishNow, setPublishNow] = useState(false);
 
   useEffect(() => {
-    if (!API_BASE) { setHealth("offline"); return; }
-    api<Health>("/health").then((h) => setHealth(h.ok ? "online" : "offline")).catch(() => setHealth("offline"));
+    api<{ok:boolean}>("/health").then(v => setHealth(v.ok ? "online" : "offline")).catch(() => setHealth("offline"));
   }, []);
 
-  useEffect(() => () => streamRef.current?.getTracks().forEach((track) => track.stop()), []);
+  useEffect(() => {
+    if (session?.role !== "teacher") return;
+    refreshDashboard();
+  }, [session?.accessToken, session?.role]);
+
+  async function refreshDashboard() {
+    if (!session?.accessToken) return;
+    try { setDashboard(await api<Dashboard>("/teacher/dashboard", session.accessToken)); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل لوحة الأستاذ."); }
+  }
 
   async function signIn(event: FormEvent) {
-    event.preventDefault(); setError(""); setBusy(true);
-    if (!API_BASE) { setError("لم يتم ربط خادم الامتحانات بعد. لا يمكن التحقق من الحسابات بأمان من صفحة GitHub Pages وحدها."); setBusy(false); return; }
+    event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     try {
-      const result = await api<Session>("/auth/login", undefined, { username: username.trim(), password });
-      if (!result.accessToken || !["student", "teacher"].includes(result.role)) throw new Error("استجابة تسجيل الدخول غير مكتملة من الخادم.");
-      setSession(result); setPassword("");
+      const result = await api<Session>("/auth/login", undefined, { username: username.trim(), password, role: tab });
+      setSession(result); setPassword(""); setDashboard(null);
+      if (tab === "student") setNotice("تم تسجيل الدخول بنجاح. تحقق من الامتحان المتاح أدناه.");
     } catch (e) { setError(e instanceof Error ? e.message : "فشل تسجيل الدخول."); }
     finally { setBusy(false); }
   }
 
-  async function startCamera() {
-    setError("");
-    if (!consent) { setError("يرجى الموافقة على استخدام الكاميرا قبل تشغيلها."); return; }
+  async function signOut() {
+    if (session) { try { await api("/auth/logout", session.accessToken, {}); } catch { /* session expires server-side */ } }
+    setSession(null); setDashboard(null); setError(""); setNotice(""); setPassword("");
+  }
+
+  async function createExam(event: FormEvent) {
+    event.preventDefault(); if (!session) return;
+    setError(""); setNotice(""); setBusy(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-      streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
-      setCameraOn(true);
-    } catch { setError("لم يتم منح إذن الكاميرا. يمكنك السماح بها من إعدادات المتصفح ثم المحاولة مجدداً."); }
+      await api<Exam>("/teacher/exams", session.accessToken, {
+        title, description, examUrl: examUrl.trim(), durationMinutes: Number(duration), totalMarks: Number(marks),
+        status: publishNow ? "published" : "draft"
+      });
+      setNotice(publishNow ? "تم إنشاء الامتحان ونشره للطلبة." : "تم حفظ الامتحان كمسودة.");
+      await refreshDashboard();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنشاء الامتحان."); }
+    finally { setBusy(false); }
   }
 
-  function stopCamera() {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null; setCameraOn(false);
-    if (videoRef.current) videoRef.current.srcObject = null;
+  async function changeStatus(exam: Exam, status: Exam["status"]) {
+    if (!session) return;
+    setError(""); setNotice("");
+    try {
+      await api("/teacher/exams/status", session.accessToken, { examId: exam.id, status });
+      setNotice("تم تحديث حالة الامتحان."); await refreshDashboard();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحديث الحالة."); }
   }
 
-  function signOut() { stopCamera(); setSession(null); setConsent(false); setError(""); }
+  const activeExam = session?.activeExam ?? null;
+  const safeExamUrl = useMemo(() => {
+    try { const u = new URL(activeExam?.examUrl || ""); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
+  }, [activeExam?.examUrl]);
 
-  const examUrl = session?.examUrl || PLATFORM_URL;
-  const safeExamUrl = (() => { try { const u = new URL(examUrl); return u.protocol === "https:" ? u.href : ""; } catch { return ""; } })();
-
-  return <div className="exam-shell">
+  return <div className="exam-shell" dir="rtl">
     <header className="topbar">
-      <a className="brand" href="./" aria-label="الرئيسية"><span className="brand-mark">T</span><span>TEaG3 <b>EXAM</b></span></a>
-      <div className="topbar-right"><span className={`status ${health}`}><i />{health === "online" ? "الخادم متصل" : health === "checking" ? "جارٍ فحص الخادم" : "الخادم غير مربوط"}</span>{session && <button className="quiet-btn" onClick={signOut}><LogOut size={16}/> خروج</button>}</div>
+      <a className="brand" href="./" aria-label="الرئيسية"><span className="brand-mark">DC</span><span><b>الاتصالات الرقمية</b><small>المرحلة الثالثة · الامتحان الإلكتروني</small></span></a>
+      <div className="topbar-right">
+        <span className={`status ${health}`}>{health === "online" ? <Wifi size={15}/> : <WifiOff size={15}/>} {health === "online" ? "النظام متصل" : health === "checking" ? "جارٍ الاتصال" : "تعذر الاتصال"}</span>
+        {session && <button className="quiet-btn" onClick={signOut}><LogOut size={16}/> خروج</button>}
+      </div>
     </header>
+
     <main className="main-wrap">
       <section className="intro">
-        <div className="eyebrow"><ShieldCheck size={16}/> بوابة الاختبارات الإلكترونية</div>
-        <h1>اختباراتك، <span>بتركيز وأمان.</span></h1>
-        <p>بيئة موحدة لدخول الطلبة وإدارة جلسات الامتحان ومتابعة حالة الاختبار.</p>
+        <div className="eyebrow"><ShieldCheck size={16}/> بوابة الامتحان الرسمية</div>
+        <h1>الاتصالات الرقمية<br/><span>الامتحان الإلكتروني.</span></h1>
+        <p>امتحان إلكتروني لطلبة المرحلة الثالثة في الشعب 3A، 3B، 3C، 3D، 3E.</p>
+        <div className="stats">
+          <div><strong>10</strong><span>أسئلة اختيار من متعدد</span></div>
+          <div><strong>40</strong><span>دقيقة</span></div>
+          <div><strong>10</strong><span>الدرجة الكلية</span></div>
+        </div>
       </section>
 
-      {!session ? <section className="login-layout">
-        <div className="feature-panel">
-          <div className="feature-icon"><GraduationCap size={28}/></div>
-          <h2>منصة الامتحانات TEaG3</h2>
-          <p>سجّل الدخول ببيانات الحساب التي يصدرها مسؤول النظام. صلاحيات الطالب والأستاذ تُحدد من الخادم، ولا تُخزن كلمات المرور في ملفات الموقع.</p>
-          <ul><li><ShieldCheck size={17}/> جلسات دخول موثقة من الخادم</li><li><ClipboardCheck size={17}/> ربط الامتحان بالحساب والصلاحية</li><li><Camera size={17}/> إذن كاميرا واضح وبموافقة المستخدم</li></ul>
+      {!session ? <section className="login-card">
+        <div className="tabs" role="tablist" aria-label="نوع الدخول">
+          <button className={tab === "student" ? "tab active" : "tab"} onClick={() => {setTab("student");setError("");}} role="tab" aria-selected={tab === "student"}><UserRound size={18}/> بوابة الطالب</button>
+          <button className={tab === "teacher" ? "tab active" : "tab"} onClick={() => {setTab("teacher");setError("");}} role="tab" aria-selected={tab === "teacher"}><GraduationCap size={18}/> دخول الأستاذ</button>
         </div>
-        <form className="login-card" onSubmit={signIn}>
-          <div className="card-heading"><div><LockKeyhole size={20}/></div><section><h2>تسجيل الدخول</h2><p>أدخل بيانات حسابك للمتابعة</p></section></div>
-          <label htmlFor="username">اسم المستخدم</label>
-          <input id="username" autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="أدخل اسم المستخدم" required />
-          <label htmlFor="password">كلمة المرور</label>
-          <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="أدخل كلمة المرور" required />
-          {error && <div className="alert"><AlertTriangle size={17}/>{error}</div>}
-          {!API_BASE && <div className="setup-note">الواجهة جاهزة، لكن تسجيل الدخول متوقف حتى إعداد عنوان API آمن وربطه بخدمة المصادقة.</div>}
-          <button className="primary-btn" disabled={busy || !API_BASE}>{busy ? "جارٍ التحقق..." : "دخول آمن"}</button>
-          <p className="privacy-note">لا تشارك كلمة المرور مع أي شخص. لن يتم طلب الكاميرا قبل موافقتك.</p>
-        </form>
-      </section> : <section className="session-layout">
-        <div className="session-card">
-          <div className="welcome"><div className="avatar">{session.role === "teacher" ? "أ" : "ط"}</div><div><span>مرحباً بك</span><h2>{session.displayName}</h2></div><span className="role-tag">{session.role === "teacher" ? "أستاذ" : "طالب"}</span></div>
-          <div className="session-info"><span>الاختبار المتاح</span><strong>{session.examTitle || "الامتحان المحدد من إدارة المنصة"}</strong></div>
-          <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> أوافق على تشغيل الكاميرا أثناء جلسة الاختبار وفق تعليمات الأستاذ وسياسة الخصوصية.</label>
-          <div className="camera-actions">{cameraOn ? <button className="secondary-btn" onClick={stopCamera}><CameraOff size={17}/> إيقاف الكاميرا</button> : <button className="secondary-btn" onClick={startCamera}><Camera size={17}/> اختبار الكاميرا</button>}</div>
-          {cameraOn && <video className="camera-preview" ref={videoRef} autoPlay muted playsInline />}
-          {error && <div className="alert"><AlertTriangle size={17}/>{error}</div>}
-          {safeExamUrl ? (consent && cameraOn ? <a className="primary-btn launch-btn" href={safeExamUrl} target="_blank" rel="noopener noreferrer">فتح الامتحان <ExternalLink size={17}/></a> : <div className="setup-note">لتأكيد جاهزية الجلسة، وافق على سياسة الكاميرا وشغّل معاينة الكاميرا أولاً.</div>) : <div className="setup-note">لم يرسل الخادم رابط امتحان HTTPS صالحاً لهذا الحساب. راجع مسؤول المنصة.</div>}
-          <button className="text-btn" onClick={signOut}>تسجيل الخروج وإنهاء الجلسة</button>
+        <div className="card-body">
+          <div className="card-title">
+            <div className="card-icon">{tab === "student" ? <UserRound size={23}/> : <GraduationCap size={23}/>}</div>
+            <div><span>{tab === "student" ? "دخول الطالب" : "دخول الأستاذ"}</span><h2>{tab === "student" ? "تسجيل دخول الطالب" : "لوحة تحكم الأستاذ"}</h2></div>
+          </div>
+          <p className="lead">{tab === "student" ? "أدخل رمزك الشخصي المخصص لك لعرض اسمك وحالة الامتحان." : "سجّل الدخول بحساب الأستاذ لإدارة الامتحانات ومتابعة حسابات الطلبة."}</p>
+          <form onSubmit={signIn}>
+            <label htmlFor="username">{tab === "student" ? "رمز الطالب" : "اسم مستخدم الأستاذ"}</label>
+            <input id="username" autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder={tab === "student" ? "مثال: sah120" : "اسم المستخدم"} required />
+            <label htmlFor="password">كلمة المرور</label>
+            <input id="password" type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="أدخل كلمة المرور" required />
+            {error && <div className="alert"><AlertCircle size={17}/>{error}</div>}
+            {notice && <div className="notice"><CheckCircle2 size={17}/>{notice}</div>}
+            <button className="primary-btn" disabled={busy || health !== "online"}>{busy ? "جارٍ التحقق..." : "تسجيل الدخول"}</button>
+          </form>
+          <div className="privacy-note"><LockKeyhole size={15}/> رمز الدخول شخصي وسري. لا تشاركه مع أي شخص ولا تستخدم حساب طالب آخر.</div>
         </div>
+      </section> : session.role === "student" ? <section className="dashboard-card">
+        <div className="welcome"><div className="avatar"><UserRound/></div><div><span>مرحباً بك</span><h2>{session.displayName}</h2></div><span className="role-tag">طالب</span></div>
+        <div className="divider"/>
+        {activeExam ? <>
+          <div className="exam-summary"><div className="summary-icon"><ClipboardList/></div><div><span>الامتحان المتاح</span><h3>{activeExam.title}</h3><p>{activeExam.description || "امتحان المرحلة الثالثة"}</p></div></div>
+          <div className="stats compact"><div><strong>{activeExam.durationMinutes}</strong><span>دقيقة</span></div><div><strong>{activeExam.totalMarks}</strong><span>الدرجة الكلية</span></div></div>
+          {safeExamUrl ? <a className="primary-btn launch-btn" href={safeExamUrl} target="_blank" rel="noopener noreferrer">بدء الامتحان <ExternalLink size={17}/></a> : <div className="setup-note">الامتحان منشور، لكن لم يضف الأستاذ رابط منصة الامتحان بعد.</div>}
+        </> : <div className="empty-state"><BookOpen size={32}/><h3>لا يوجد امتحان منشور حالياً</h3><p>ستظهر تفاصيل الامتحان هنا عند نشره من الأستاذ.</p></div>}
+      </section> : <section className="teacher-layout">
+        <div className="teacher-heading"><div><span>لوحة الإدارة</span><h2>مرحباً {session.displayName}</h2></div><button className="refresh-btn" onClick={refreshDashboard}><RefreshCw size={16}/> تحديث البيانات</button></div>
+        <div className="teacher-metrics">
+          <div><Users/><strong>{dashboard?.students.length ?? "—"}</strong><span>حسابات الطلبة</span></div>
+          <div><ClipboardList/><strong>{dashboard?.exams.length ?? "—"}</strong><span>الامتحانات</span></div>
+          <div><Award/><strong>{dashboard?.exams.filter(x=>x.status==="published").length ?? "—"}</strong><span>امتحانات منشورة</span></div>
+        </div>
+        <div className="teacher-grid">
+          <form className="create-card" onSubmit={createExam}>
+            <div className="section-heading"><PlusCircle size={20}/><h3>إنشاء امتحان جديد</h3></div>
+            <label htmlFor="exam-title">عنوان الامتحان</label><input id="exam-title" value={title} onChange={e=>setTitle(e.target.value)} required maxLength={160}/>
+            <label htmlFor="exam-desc">الوصف</label><textarea id="exam-desc" value={description} onChange={e=>setDescription(e.target.value)} rows={2}/>
+            <label htmlFor="exam-url">رابط منصة الامتحان (HTTPS)</label><input id="exam-url" type="url" value={examUrl} onChange={e=>setExamUrl(e.target.value)} placeholder="https://..." />
+            <div className="two-fields"><div><label htmlFor="duration">المدة بالدقائق</label><input id="duration" type="number" min="1" max="300" value={duration} onChange={e=>setDuration(e.target.value}/></div><div><label htmlFor="marks">الدرجة الكلية</label><input id="marks" type="number" min="1" value={marks} onChange={e=>setMarks(e.target.value}/></div></div>
+            <label className="publish-check"><input type="checkbox" checked={publishNow} onChange={e=>setPublishNow(e.target.checked)}/> نشر الامتحان فور إنشائه</label>
+            <button className="primary-btn" disabled={busy}>{busy ? "جارٍ الحفظ..." : "حفظ الامتحان"}</button>
+          </form>
+          <div className="data-card">
+            <div className="section-heading"><ClipboardList size={20}/><h3>قائمة الامتحانات</h3></div>
+            {!dashboard?.exams.length ? <div className="empty-small">لم تتم إضافة امتحانات بعد.</div> : dashboard.exams.map(exam=><div className="exam-row" key={exam.id}><div><strong>{exam.title}</strong><span>{exam.durationMinutes} دقيقة · {exam.totalMarks} درجة</span></div><div className="row-actions"><span className={`state ${exam.status}`}>{exam.status==="published"?"منشور":exam.status==="closed"?"مغلق":"مسودة"}</span>{exam.status!=="published" ? <button onClick={()=>changeStatus(exam,"published")}>نشر</button> : <button onClick={()=>changeStatus(exam,"closed")}>إغلاق</button>}</div></div>)}
+          </div>
+        </div>
+        <div className="data-card students-card"><div className="section-heading"><Users size={20}/><h3>حسابات الطلبة</h3></div><div className="students-list">{(dashboard?.students ?? []).map(student=><div className="student-row" key={student.username}><span className="student-avatar">{student.displayName.slice(-1)}</span><strong>{student.displayName}</strong><code>{student.username}</code><span className="last-login">{student.lastLoginAt ? new Date(student.lastLoginAt).toLocaleString("ar-IQ") : "لم يسجل الدخول بعد"}</span></div>)}</div></div>
       </section>}
-      <section className="trust-row"><div><ShieldCheck size={18}/><span>حماية الحسابات من جهة الخادم</span></div><div><Wifi size={18}/><span>اتصال مشفر HTTPS</span></div><div><BookOpen size={18}/><span>واجهة عربية متجاوبة</span></div></section>
-      <footer>© {new Date().getFullYear()} TEaG3 · نظام الامتحانات</footer>
+
+      <section className="trust-row"><div><ShieldCheck size={18}/><span>مصادقة وصلاحيات من الخادم</span></div><div><Wifi size={18}/><span>اتصال مشفر HTTPS</span></div><div><BookOpen size={18}/><span>واجهة عربية متجاوبة</span></div><div><Clock3 size={18}/><span>جلسة محددة المدة</span></div></section>
+      <footer>© 2026 · الاتصالات الرقمية · بوابة الامتحان الإلكتروني</footer>
     </main>
   </div>;
 }
