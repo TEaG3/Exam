@@ -108,7 +108,7 @@ export default function ExamApp() {
           <div className="camera-actions">{cameraOn ? <button className="secondary-btn" onClick={stopCamera}><CameraOff size={17}/> إيقاف الكاميرا</button> : <button className="secondary-btn" onClick={startCamera}><Camera size={17}/> اختبار الكاميرا</button>}</div>
           {cameraOn && <video className="camera-preview" ref={videoRef} autoPlay muted playsInline />}
           {error && <div className="alert"><AlertTriangle size={17}/>{error}</div>}
-          {safeExamUrl ? <a className="primary-btn launch-btn" href={safeExamUrl} target="_blank" rel="noopener noreferrer">فتح الامتحان <ExternalLink size={17}/></a> : <div className="setup-note">لم يرسل الخادم رابط امتحان HTTPS صالحاً لهذا الحساب. راجع مسؤول المنصة.</div>}
+          {safeExamUrl ? (consent && cameraOn ? <a className="primary-btn launch-btn" href={safeExamUrl} target="_blank" rel="noopener noreferrer">فتح الامتحان <ExternalLink size={17}/></a> : <div className="setup-note">لتأكيد جاهزية الجلسة، وافق على سياسة الكاميرا وشغّل معاينة الكاميرا أولاً.</div>) : <div className="setup-note">لم يرسل الخادم رابط امتحان HTTPS صالحاً لهذا الحساب. راجع مسؤول المنصة.</div>}
           <button className="text-btn" onClick={signOut}>تسجيل الخروج وإنهاء الجلسة</button>
         </div>
       </section>}
