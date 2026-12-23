@@ -160,7 +160,7 @@ export default function ExamApp() {
             <label htmlFor="exam-title">عنوان الامتحان</label><input id="exam-title" value={title} onChange={e=>setTitle(e.target.value)} required maxLength={160}/>
             <label htmlFor="exam-desc">الوصف</label><textarea id="exam-desc" value={description} onChange={e=>setDescription(e.target.value)} rows={2}/>
             <label htmlFor="exam-url">رابط منصة الامتحان (HTTPS)</label><input id="exam-url" type="url" value={examUrl} onChange={e=>setExamUrl(e.target.value)} placeholder="https://..." />
-            <div className="two-fields"><div><label htmlFor="duration">المدة بالدقائق</label><input id="duration" type="number" min="1" max="300" value={duration} onChange={e=>setDuration(e.target.value}/></div><div><label htmlFor="marks">الدرجة الكلية</label><input id="marks" type="number" min="1" value={marks} onChange={e=>setMarks(e.target.value}/></div></div>
+            <div className="two-fields"><div><label htmlFor="duration">المدة بالدقائق</label><input id="duration" type="number" min="1" max="300" value={duration} onChange={e=>setDuration(e.target.value)}/></div><div><label htmlFor="marks">الدرجة الكلية</label><input id="marks" type="number" min="1" value={marks} onChange={e=>setMarks(e.target.value)}/></div></div>
             <label className="publish-check"><input type="checkbox" checked={publishNow} onChange={e=>setPublishNow(e.target.checked)}/> نشر الامتحان فور إنشائه</label>
             <button className="primary-btn" disabled={busy}>{busy ? "جارٍ الحفظ..." : "حفظ الامتحان"}</button>
           </form>
